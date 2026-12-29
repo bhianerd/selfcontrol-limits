@@ -42,7 +42,7 @@ public struct Tracker {
     public private(set) var usage: Usage
     public var calendar: Calendar
 
-    public init(usage: Usage = Usage(), calendar: Calendar = .current) {
+    public init(usage: Usage = Usage(), calendar: Calendar = .autoupdatingCurrent) {
         self.usage = usage
         self.calendar = calendar
     }
@@ -58,7 +58,12 @@ public struct Tracker {
 
     public mutating func rollOver(now: Date) {
         let today = dayKey(now)
-        if usage.day != today { usage = Usage(day: today) }
+        if usage.day < today { usage = Usage(day: today) }
+        usage.day = today // going back a day, by clock or time zone, is not a fresh allowance
+    }
+
+    public func endOfDay(_ date: Date) -> Date {
+        calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date))!
     }
 
     public func minutes(_ key: String) -> Double { (usage.seconds[key] ?? 0) / 60 }

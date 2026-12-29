@@ -12,6 +12,8 @@ BLOCKER="/Library/PrivilegedHelperTools/$ID.blocker"
 DAEMON="/Library/LaunchDaemons/$ID.blocker.plist"
 REQUEST="$HOME/Library/Application Support/SelfControlLimits/block-request.json"
 
+sum_of() { shasum -a 256 "$1" | cut -d' ' -f1 }
+
 # launchd_plist <file> <label> <program> [arguments...]
 launchd_plist() {
   local file=$1 label=$2; shift 2
@@ -27,19 +29,25 @@ launchd_plist() {
 launchd_plist build/blocker.plist "$ID.blocker" "$BLOCKER" "$REQUEST" /etc/hosts "/Library/Application Support/SelfControlLimits"
 plutil -insert StandardOutPath -string /Library/Logs/SelfControlLimits.log build/blocker.plist
 if ! cmp -s .build/release/LimitsBlocker "$BLOCKER" || ! cmp -s build/blocker.plist "$DAEMON"; then
-  cat > build/install-blocker.sh <<ROOT
+  # The commands are passed as text, and the files are checked after copying, so nothing can be swapped
+  # while the password prompt is open.
+  osascript - "$(cat <<ROOT
 set -e
 mkdir -p /Library/PrivilegedHelperTools
-rm -f '$BLOCKER'
-install -o root -g wheel -m 755 '$PWD/.build/release/LimitsBlocker' '$BLOCKER'
-install -o root -g wheel -m 644 '$PWD/build/blocker.plist' '$DAEMON'
+rm -f '$BLOCKER' '$DAEMON'
+install -o root -g wheel -m 755 ${(qq)PWD}/.build/release/LimitsBlocker '$BLOCKER'
+install -o root -g wheel -m 644 ${(qq)PWD}/build/blocker.plist '$DAEMON'
+if ! printf '%s\n' '$(sum_of .build/release/LimitsBlocker)  $BLOCKER' '$(sum_of build/blocker.plist)  $DAEMON' | shasum -a 256 -c -; then
+  rm -f '$BLOCKER' '$DAEMON'
+  exit 1
+fi
 launchctl bootout system/$ID.blocker 2>/dev/null || true
 for try in 1 2 3 4 5; do launchctl bootstrap system '$DAEMON' && exit 0; sleep 1; done
 exit 1
 ROOT
-  osascript - "$PWD/build/install-blocker.sh" <<'AS'
-on run {rootScript}
-  do shell script "/bin/sh " & quoted form of rootScript with prompt "SelfControl Limits needs your password once to install its site blocker." with administrator privileges
+)" <<'AS'
+on run {rootCommands}
+  do shell script rootCommands with prompt "SelfControl Limits needs your password to install its site blocker." with administrator privileges
 end run
 AS
   echo "Installed the blocker"
@@ -53,4 +61,5 @@ mv build/SelfControlLimits.app "$APP"
 mkdir -p "$HOME/Library/LaunchAgents"
 launchd_plist "$AGENT" "$ID" "$APP/Contents/MacOS/SelfControlLimits"
 for try in 1 2 3 4 5; do launchctl bootstrap "gui/$UID" "$AGENT" && break; sleep 1; done
+launchctl print "gui/$UID/$ID" >/dev/null || { echo "The app is installed but did not start"; exit 1 }
 echo "Installed $APP"

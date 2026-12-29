@@ -151,14 +151,31 @@ final class TrackerTests: XCTestCase {
         XCTAssertNil(left("short.com", 4, blocked: ["short.com"]))
     }
 
-    func testHardBlockOnlyGrowsUntilTheDayIsOver() {
-        var b = HardBlock().updated(with: .init(day: "2026-12-17", sites: ["Reddit.com", "bad site", "x.com\n1.2.3.4 evil"]), today: "2026-12-17")
-        XCTAssertEqual(b, .init(day: "2026-12-17", sites: ["reddit.com"]))
-        b = b.updated(with: .init(day: "2026-12-17", sites: ["chess.com"]), today: "2026-12-17")
+    func testHardBlockOnlyGrowsUntilItEnds() {
+        let now = date(17, 20, 0), midnight = date(18, 0, 0)
+        var b = HardBlock().updated(with: .init(until: midnight, sites: ["Reddit.com", "bad site", "x.com\n1.2.3.4 evil"]), now: now)
+        XCTAssertEqual(b, .init(until: midnight, sites: ["reddit.com"]))
+        b = b.updated(with: .init(until: midnight, sites: ["chess.com"]), now: now)
         XCTAssertEqual(b.sites, ["reddit.com", "chess.com"])
-        XCTAssertEqual(b.updated(with: nil, today: "2026-12-17"), b)
-        XCTAssertEqual(b.updated(with: nil, today: "2026-12-16"), b) // clock turned back
-        XCTAssertEqual(b.updated(with: b, today: "2026-12-18"), .init(day: "2026-12-18")) // an old request is ignored
+        XCTAssertEqual(b.updated(with: nil, now: now), b)
+        XCTAssertEqual(b.updated(with: .init(until: date(17, 21, 0)), now: now), b) // cannot be shortened
+        XCTAssertEqual(b.updated(with: b, now: midnight), HardBlock())              // an old request is ignored
+    }
+
+    func testHardBlockRecoversFromAWrongClock() {
+        let now = date(17, 20, 0), request = HardBlock(until: date(18, 0, 0), sites: ["b.com"])
+        let b = HardBlock(until: date(17, 20, 0).addingTimeInterval(9_000_000), sites: ["a.com"]).updated(with: request, now: now)
+        XCTAssertEqual(b.sites, ["a.com", "b.com"])
+        XCTAssertEqual(b.until, now.addingTimeInterval(HardBlock.longest))
+        XCTAssertEqual(HardBlock().updated(with: .init(until: .distantFuture, sites: ["a.com"]), now: now), HardBlock())
+    }
+
+    func testGoingBackADayKeepsUsage() {
+        var t = Tracker(usage: Usage(day: "2026-12-18", seconds: ["site:youtube.com": 60]), calendar: calendar)
+        t.rollOver(now: date(17, 23, 0))
+        XCTAssertEqual(t.usage, Usage(day: "2026-12-17", seconds: ["site:youtube.com": 60]))
+        t.rollOver(now: date(18, 0, 0))
+        XCTAssertEqual(t.usage, Usage(day: "2026-12-18"))
     }
 
     func testHostsFileKeepsEverythingElse() {

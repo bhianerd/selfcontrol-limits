@@ -84,7 +84,9 @@ final class Monitor: ObservableObject {
     private func applyToday(_ now: Date) {
         let day = tracker.dayKey(now)
         if dayStart?.day != day, let config {
-            let start = DayStart(day: day, config: config)
+            // Going back a day, by clock or time zone, does not free up the limits.
+            let kept = dayStart.flatMap { $0.day > day ? $0.config : nil }
+            let start = DayStart(day: day, config: kept ?? config)
             dayStart = start
             do {
                 try JSONEncoder().encode(start).write(to: dayStartURL, options: .atomic)
@@ -149,8 +151,8 @@ final class Monitor: ObservableObject {
 
     /// Asks the root blocker to block every site over its limit. It only ever adds sites, and clears them at midnight.
     private func requestBlock(_ config: Config, front: String?, blocked: Set<String>, now: Date) {
-        let day = tracker.dayKey(now)
-        var new = request.day == day ? request : HardBlock(day: day)
+        let midnight = tracker.endOfDay(now)
+        var new = request.until == midnight ? request : HardBlock(until: midnight)
         for site in tracker.sitesOverLimit(config: config) where !new.sites.contains(site) { new.sites.append(site) }
         // The exact address in front covers subdomains the blocker does not know, like community.fandom.com.
         if let front, !new.sites.contains(where: { HostsFile.names(for: $0).contains(front) }) { new.sites.append(front) }
@@ -216,7 +218,7 @@ final class Monitor: ObservableObject {
                 try Probe.blankActiveTab(app.bundleIdentifier ?? "")
                 log("Closed \(site) (\(reason))")
             } catch { log("Could not close \(site): \(error)") }
-            Notice.show(.blocked, "\(site) is blocked until midnight", limitReached(item))
+            Notice.show(.blocked, lastProblem["blocker"] == nil ? "\(site) is blocked until midnight" : "\(site) was closed", limitReached(item))
         }
     }
 

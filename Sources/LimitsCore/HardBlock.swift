@@ -1,21 +1,27 @@
 import Foundation
 
-/// The sites blocked on one day. The helper writes one as a request; the root blocker keeps its own copy.
+/// Sites blocked until a moment in time. The helper writes one as a request; the root blocker keeps its own copy.
+/// The end is a fixed moment, not a day, so changing the time zone cannot end a block early.
 public struct HardBlock: Codable, Equatable {
-    public var day: String // "2026-12-29"
+    public var until: Date
     public var sites: [String]
-    public init(day: String = "", sites: [String] = []) { self.day = day; self.sites = sites }
+    public init(until: Date = .distantPast, sites: [String] = []) { self.until = until; self.sites = sites }
 
     static let maxSites = 1000
+    /// The longest a block may have left: a day, plus room for a daylight saving change.
+    static let longest: TimeInterval = 26 * 3600
 
-    /// Adds what is requested for today. Nothing is ever taken away before the day is over, and turning
-    /// the clock back does not end a block.
-    public func updated(with request: HardBlock?, today: String) -> HardBlock {
-        var new = day < today ? HardBlock(day: today) : self
-        guard let request, request.day == new.day else { return new }
+    /// Adds what is requested. Nothing is ever taken away before the block is over.
+    public func updated(with request: HardBlock?, now: Date) -> HardBlock {
+        var new = until <= now ? HardBlock() : self
+        // Further away than any real block: the clock was ahead and has been put right.
+        let latest = now.addingTimeInterval(Self.longest)
+        if new.until > latest { new.until = latest }
+        guard let request, request.until > now, request.until <= latest else { return new }
         for site in request.sites.map({ $0.lowercased() }) where new.sites.count < Self.maxSites {
             if Config.isDomain(site), !new.sites.contains(site) { new.sites.append(site) }
         }
+        if !new.sites.isEmpty { new.until = max(new.until, request.until) }
         return new
     }
 }

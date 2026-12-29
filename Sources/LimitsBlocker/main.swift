@@ -13,11 +13,15 @@ let hosts = URL(fileURLWithPath: CommandLine.arguments[2])
 let folder = URL(fileURLWithPath: CommandLine.arguments[3])
 let state = folder.appendingPathComponent("blocked.json")
 
+/// The file belongs to the user, so treat it as untrusted: a small regular file, never a link or a pipe that
+/// could hang us. The contents are checked when merged.
 func readRequest() -> HardBlock? {
-    // The file belongs to the user, so treat it as untrusted: regular, small, and checked when merged.
-    guard let info = try? request.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-          info.isRegularFile == true, (info.fileSize ?? .max) < 200_000,
-          let data = try? Data(contentsOf: request) else { return nil }
+    let file = open(request.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard file >= 0 else { return nil }
+    let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+    var info = stat()
+    guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size < 200_000,
+          let data = try? handle.read(upToCount: 200_000) else { return nil }
     return try? JSONDecoder().decode(HardBlock.self, from: data)
 }
 
@@ -39,11 +43,11 @@ print("Blocker started")
 while true {
     autoreleasepool {
         do {
-            let new = block.updated(with: readRequest(), today: Tracker().dayKey(Date()))
+            let new = block.updated(with: readRequest(), now: Date())
             if new != block {
                 try JSONEncoder().encode(new).write(to: state, options: .atomic)
                 block = new
-                print("\(new.day) blocked: \(new.sites.isEmpty ? "nothing" : new.sites.joined(separator: ", "))")
+                print(new.sites.isEmpty ? "\(Date()) nothing blocked" : "\(Date()) blocked until \(new.until): \(new.sites.joined(separator: ", "))")
             }
             let old = try String(contentsOf: hosts, encoding: .utf8)
             let wanted = HostsFile.text(old, blocking: block.sites)
