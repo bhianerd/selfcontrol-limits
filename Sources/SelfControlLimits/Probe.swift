@@ -34,10 +34,7 @@ enum Probe {
         _ = try tell(bundleID, "set \(property) to \"about:blank\"")
     }
 
-    static func blockedHosts() -> Set<String> {
-        guard let text = try? String(contentsOfFile: "/etc/hosts", encoding: .utf8) else { return [] }
-        return Tracker.blockedHosts(inHostsFile: text)
-    }
+    static func hostsFile() -> String { (try? String(contentsOfFile: "/etc/hosts", encoding: .utf8)) ?? "" }
 
     static var screenIsOff: Bool {
         if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return true }

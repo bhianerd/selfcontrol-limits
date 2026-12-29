@@ -18,10 +18,10 @@ public struct HardBlock: Codable, Equatable {
         let latest = now.addingTimeInterval(Self.longest)
         if new.until > latest { new.until = latest }
         guard let request, request.until > now, request.until <= latest else { return new }
-        for site in request.sites.map({ $0.lowercased() }) where new.sites.count < Self.maxSites {
-            if Config.isDomain(site), !new.sites.contains(site) { new.sites.append(site) }
-        }
-        if !new.sites.isEmpty { new.until = max(new.until, request.until) }
+        let valid = request.sites.map { $0.lowercased() }.filter(Config.isDomain)
+        guard !valid.isEmpty else { return new } // must not extend sites that are already blocked
+        for site in valid where new.sites.count < Self.maxSites && !new.sites.contains(site) { new.sites.append(site) }
+        new.until = max(new.until, request.until)
         return new
     }
 }
@@ -43,16 +43,28 @@ public enum HostsFile {
         prefixes.map { $0 + site } + (extras[site] ?? [])
     }
 
+    /// The sites our section blocks, without their subdomains.
+    public static func sites(in text: String) -> [String] {
+        guard let start = text.range(of: begin + "\n"),
+              let stop = text.range(of: end, range: start.upperBound..<text.endIndex) else { return [] }
+        let names = text[start.upperBound..<stop.lowerBound].split(separator: "\n")
+            .filter { $0.hasPrefix("0.0.0.0\t") }.map { String($0.dropFirst(8)) }
+        let all = Set(names)
+        return names.filter { name in prefixes.allSatisfy { all.contains($0 + name) } }
+    }
+
     /// The file with our section replaced, or removed when there is nothing to block.
     public static func text(_ old: String, blocking sites: [String]) -> String {
         var inside = false
         var kept: [String] = []
-        for line in old.components(separatedBy: "\n") {
+        let lines = old.components(separatedBy: "\n")
+        let lastEnd = lines.lastIndex(of: end) ?? -1
+        for (i, line) in lines.enumerated() {
             if line == begin { inside = true; continue }
             if line == end { inside = false; continue }
-            // Only drop our own kind of line, so a damaged section cannot take others with it.
+            // Only our own kind of line is dropped; anything else someone added is kept.
             if inside, line.hasPrefix("0.0.0.0\t") || line.hasPrefix("::\t") { continue }
-            inside = false
+            if i > lastEnd { inside = false } // the end marker is gone, so do not reach into later lines
             kept.append(line)
         }
         guard !sites.isEmpty else { return kept.joined(separator: "\n") }

@@ -128,6 +128,10 @@ final class Monitor: ObservableObject {
         applyToday(now)
         guard let config = today else { status = "Config problem, see log"; return }
         defer { refresh(config) }
+        // Read from the file itself, so a block that outlasts today's request still shows.
+        let hosts = Probe.hostsFile()
+        let active = HostsFile.sites(in: hosts)
+        if active != blockedSites { blockedSites = active }
         guard !Probe.screenIsOff, let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier else { return }
 
         var host: String?
@@ -136,7 +140,7 @@ final class Monitor: ObservableObject {
             problem(id, nil)
         } catch { problem(id, "Cannot read the active tab in \(app.localizedName ?? id): \((error as? Probe.Failure)?.message ?? "\(error)")") }
 
-        let blocked = Probe.blockedHosts()
+        let blocked = Tracker.blockedHosts(inHostsFile: hosts)
         let sample = Sample(bundleID: id, host: host, blockedHosts: blocked)
         _ = tracker.record(sample, elapsed: elapsed, config: config, now: now)
         save()
@@ -165,9 +169,7 @@ final class Monitor: ObservableObject {
                 problem("request", nil)
             } catch { problem("request", "Cannot ask for a block: \(error)") }
         }
-        let active = new.sites.filter(blocked.contains)
-        if active != blockedSites { blockedSites = active }
-        if active.count == new.sites.count {
+        if new.sites.allSatisfy(blocked.contains) {
             problem("blocker", nil)
         } else if now.timeIntervalSince(requestedAt) > 15 {
             problem("blocker", "The system blocker is not running, so sites are only closed. Run scripts/install.sh")

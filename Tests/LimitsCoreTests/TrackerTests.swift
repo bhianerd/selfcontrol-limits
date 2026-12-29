@@ -184,9 +184,27 @@ final class TrackerTests: XCTestCase {
         XCTAssertTrue(blocked.hasPrefix(original))
         XCTAssertTrue(Tracker.blockedHosts(inHostsFile: blocked).isSuperset(of: ["other.com", "reddit.com", "www.reddit.com", "redd.it"]))
         XCTAssertEqual(HostsFile.text(blocked, blocking: ["reddit.com"]), blocked)
+        XCTAssertEqual(HostsFile.sites(in: HostsFile.text(original, blocking: ["reddit.com", "a.fandom.com"])), ["reddit.com", "a.fandom.com"])
         XCTAssertEqual(HostsFile.text(blocked, blocking: []), original)
         // A section that lost its end marker does not swallow the lines after it.
         let damaged = "\(HostsFile.begin)\n0.0.0.0\treddit.com\n10.0.0.1 printer\n0.0.0.0\tmine.com\n"
         XCTAssertEqual(HostsFile.text(damaged, blocking: []), "10.0.0.1 printer\n0.0.0.0\tmine.com\n")
+    }
+
+    func testEmptyRequestDoesNotExtendABlock() {
+        let b = HardBlock(until: date(18, 0, 0), sites: ["a.com"]), later = date(18, 17, 0)
+        XCTAssertEqual(b.updated(with: .init(until: later), now: date(17, 23, 30)), b)
+        XCTAssertEqual(b.updated(with: .init(until: later, sites: ["not valid"]), now: date(17, 23, 30)), b)
+    }
+
+    func testTrailingNewlineIsNotADomain() {
+        XCTAssertFalse(Config.isDomain("a.com\n"))
+        XCTAssertEqual(HardBlock().updated(with: .init(until: date(18, 0, 0), sites: ["a.com\n"]), now: date(17, 20, 0)), HardBlock())
+    }
+
+    func testCommentInsideTheSectionDoesNotLeaveSitesBlocked() {
+        let blocked = HostsFile.text("127.0.0.1 localhost\n", blocking: ["a.com"])
+        let edited = blocked.replacingOccurrences(of: "0.0.0.0\twww.a.com\n", with: "# note\n\n0.0.0.0\twww.a.com\n")
+        XCTAssertEqual(HostsFile.text(edited, blocking: []), "127.0.0.1 localhost\n# note\n\n")
     }
 }

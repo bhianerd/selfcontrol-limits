@@ -65,7 +65,7 @@ public struct Config: Codable, Equatable {
     }
 
     static func isDomain(_ site: String) -> Bool {
-        site.range(of: #"^([a-z0-9-]+\.)+[a-z0-9-]+$"#, options: .regularExpression) != nil
+        site.range(of: #"^([a-z0-9-]+\.)+[a-z0-9-]+\z"#, options: .regularExpression) != nil
     }
 
     /// Only plain domains: a URL or path would never match, silently disabling the limit.
