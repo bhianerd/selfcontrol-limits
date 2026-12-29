@@ -15,17 +15,18 @@ final class Monitor: ObservableObject {
     @Published private(set) var configProblem: String?
     @Published private(set) var usedSeconds: [String: Double] = [:]
 
-    /// When the block this helper started ends. Kept across restarts, since a block outlives the helper.
-    @Published private(set) var blockEnd = UserDefaults.standard.object(forKey: "blockEnd") as? Date
+    /// Sites blocked until midnight because their limit is used up.
+    @Published private(set) var blockedSites: [String] = []
 
     static let interval: TimeInterval = 10
-    static let retryDelay: TimeInterval = 300
 
     let folder = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/SelfControlLimits")
     var configURL: URL { folder.appendingPathComponent("config.json") }
     var logURL: URL { folder.appendingPathComponent("decisions.log") }
     private var usageURL: URL { folder.appendingPathComponent("usage.json") }
+    /// Read by the root blocker, which does the actual blocking.
+    private var requestURL: URL { folder.appendingPathComponent("block-request.json") }
     private var dayStartURL: URL { folder.appendingPathComponent("day-start.json") }
 
     private var configData: Data?
@@ -35,10 +36,9 @@ final class Monitor: ObservableObject {
     private var lastCheck = Date()
     private var lastActed: [String: Date] = [:]
     private var lastProblem: [String: String] = [:]
-    private var startingBlock = false
+    private var request = HardBlock()
+    private var requestedAt = Date.distantPast
     private var warned: Set<String> = []
-    /// The blocked site the user was last told about, so one visit gives one notice.
-    private var explainedSite: String?
     private var timer: Timer?
 
     init() {
@@ -52,6 +52,7 @@ final class Monitor: ObservableObject {
             tracker = Tracker(usage: usage)
         }
         if let data = try? Data(contentsOf: dayStartURL) { dayStart = try? JSONDecoder().decode(DayStart.self, from: data) }
+        if let data = try? Data(contentsOf: requestURL), let saved = try? JSONDecoder().decode(HardBlock.self, from: data) { request = saved }
         loadConfig()
         log("Helper started")
         let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
@@ -109,7 +110,7 @@ final class Monitor: ObservableObject {
         do {
             let new = try Config.parse(data)
             config = new
-            lastActed = lastActed.filter { $0.key == "block" } // keep the wait after a cancelled prompt
+            lastActed = [:]
             problem("config", nil)
             log("Config loaded: test mode \(new.testMode ? "ON" : "OFF"), \(new.sites.count) site, \(new.apps.count) app and \(new.groups.count) group limits")
         } catch { problem("config", "config.json is invalid; keeping the last good limits. \(error)") }
@@ -133,24 +134,47 @@ final class Monitor: ObservableObject {
             problem(id, nil)
         } catch { problem(id, "Cannot read the active tab in \(app.localizedName ?? id): \((error as? Probe.Failure)?.message ?? "\(error)")") }
 
-        let sample = Sample(bundleID: id, host: host, blockedHosts: Probe.blockedHosts())
-        let over = tracker.record(sample, elapsed: elapsed, config: config, now: now)
+        let blocked = Probe.blockedHosts()
+        let sample = Sample(bundleID: id, host: host, blockedHosts: blocked)
+        _ = tracker.record(sample, elapsed: elapsed, config: config, now: now)
         save()
-        if let end = blockEnd, end <= now { setBlockEnd(nil) }
+        // Includes sites that are already blocked, since a browser can keep an open page alive for a while.
+        let over = tracker.limits(for: sample, config: config, includingBlocked: true).filter { tracker.minutes($0.key) >= $0.limit }
+        let siteIsOver = over.contains { if case .site = $0.target { true } else { false } }
+        if !config.testMode { requestBlock(config, front: siteIsOver ? host : nil, blocked: blocked, now: now) }
         if over.isEmpty { warnIfClose(sample, config: config) }
-        explainBlock(sample, config: config)
         // In live mode one action is enough, even when a member's own limit and its group's are both used up.
         for item in config.testMode ? over : Array(over.prefix(1)) { act(on: item, app: app, config: config, now: now) }
+    }
+
+    /// Asks the root blocker to block every site over its limit. It only ever adds sites, and clears them at midnight.
+    private func requestBlock(_ config: Config, front: String?, blocked: Set<String>, now: Date) {
+        let day = tracker.dayKey(now)
+        var new = request.day == day ? request : HardBlock(day: day)
+        for site in tracker.sitesOverLimit(config: config) where !new.sites.contains(site) { new.sites.append(site) }
+        // The exact address in front covers subdomains the blocker does not know, like community.fandom.com.
+        if let front, !new.sites.contains(where: { HostsFile.names(for: $0).contains(front) }) { new.sites.append(front) }
+        if new != request {
+            do {
+                try JSONEncoder().encode(new).write(to: requestURL, options: .atomic)
+                if !new.sites.isEmpty { log("Blocking until midnight: \(new.sites.joined(separator: ", "))") }
+                request = new
+                requestedAt = now
+                problem("request", nil)
+            } catch { problem("request", "Cannot ask for a block: \(error)") }
+        }
+        let active = new.sites.filter(blocked.contains)
+        if active != blockedSites { blockedSites = active }
+        if active.count == new.sites.count {
+            problem("blocker", nil)
+        } else if now.timeIntervalSince(requestedAt) > 15 {
+            problem("blocker", "The system blocker is not running, so sites are only closed. Run scripts/install.sh")
+        }
     }
 
     private func name(_ key: String) -> String {
         let name = String(key.drop { $0 != ":" }.dropFirst())
         return key.hasPrefix("app:") ? appName(name) : name
-    }
-
-    private func setBlockEnd(_ end: Date?) {
-        blockEnd = end
-        UserDefaults.standard.set(end, forKey: "blockEnd")
     }
 
     private func warnIfClose(_ sample: Sample, config: Config) {
@@ -159,18 +183,6 @@ final class Monitor: ObservableObject {
         log("Warned: \(item.key) has \(left) min left")
         Notice.show(.warning, left == 1 ? "About 1 minute left" : "\(left) minutes left",
                     "\(name(item.key)) is close to its \(Int(item.limit)) min limit for today.")
-    }
-
-    /// Says why a site does not load, when the reason is a used-up limit.
-    private func explainBlock(_ sample: Sample, config: Config) {
-        let item = tracker.limits(for: sample, config: config, includingBlocked: true).first {
-            guard case .site(let site) = $0.target else { return false }
-            return sample.blockedHosts.contains(site) && tracker.minutes($0.key) >= $0.limit
-        }
-        guard let item, case .site(let site) = item.target else { explainedSite = nil; return }
-        guard explainedSite != site else { return }
-        explainedSite = site
-        Notice.show(.blocked, "\(site) is blocked", limitReached(item) + (blockEnd.map { " Block ends at \(Self.clock($0))." } ?? ""))
     }
 
     private func limitReached(_ item: OverLimit) -> String {
@@ -189,10 +201,7 @@ final class Monitor: ObservableObject {
             Notice.show(.warning, "Limit reached", limitReached(item) + " Test mode is on, so nothing is blocked.")
             switch item.target {
             case .site:
-                let sites = tracker.sitesOverLimit(config: config).joined(separator: ", ")
-                if let end = tracker.blockEnd(now: now, config: config) {
-                    log("TEST: would block \(sites) until \(Self.clock(end)) (\(reason))")
-                } else { log("TEST: over the limit, but under a minute is left before the next cut-off (\(reason))") }
+                log("TEST: would block \(tracker.sitesOverLimit(config: config).joined(separator: ", ")) (\(reason))")
             case .app:
                 log("TEST: would quit \(appName) (\(reason))")
             }
@@ -203,50 +212,11 @@ final class Monitor: ObservableObject {
             log("Asked \(appName) to quit: \(app.terminate() ? "sent" : "failed") (\(reason))")
             Notice.show(.blocked, "Closing \(appName)", limitReached(item))
         case .site(let site):
-            startBlock(site: site, item: item, reason: reason, browser: app, config: config, now: now)
-        }
-    }
-
-    private func startBlock(site: String, item: OverLimit, reason: String, browser: NSRunningApplication, config: Config, now: Date) {
-        guard !startingBlock else { return }
-        do {
-            if try SelfControlCLI.isRunning() {
-                // SelfControl cannot add sites to a running block from its command line, so clear the tab instead.
-                if let id = browser.bundleIdentifier { try Probe.blankActiveTab(id) }
-                log("Cleared the \(site) tab: another block is already running (\(reason))")
-                Notice.show(.blocked, "\(site) was closed", limitReached(item))
-                return
-            }
-        } catch { return log("Could not check or clear \(site): \(error)") }
-        // After a cancelled or failed prompt, wait before asking again.
-        if let last = lastActed["block"], now.timeIntervalSince(last) < Self.retryDelay { return }
-        guard let end = tracker.blockEnd(now: now, config: config) else { return }
-        lastActed["block"] = now
-        startingBlock = true
-        let sites = tracker.sitesOverLimit(config: config)
-        let blocklist = folder.appendingPathComponent("current.selfcontrol")
-        log("Starting a block of \(sites.joined(separator: ", ")) until \(Self.clock(end)) (\(reason))")
-        let why = limitReached(item)
-        Notice.show(.blocked, "Time's up on \(site)", why + " Enter your password to start the block.")
-        Task.detached {
-            var running = false
-            let result: String
             do {
-                let output = try SelfControlCLI.start(sites: sites, until: end, blocklist: blocklist)
-                running = try SelfControlCLI.isRunning()
-                result = running ? "Block is running" : "Block did NOT start: \(output)"
-            } catch { result = "Block did NOT start: \(error)" }
-            await MainActor.run { [running] in
-                self.startingBlock = false
-                if running {
-                    self.setBlockEnd(end)
-                    self.explainedSite = site
-                    Notice.show(.blocked, "\(site) is blocked until \(Self.clock(end))", why)
-                } else {
-                    Notice.show(.warning, "The block didn't start", why + " You'll be asked again in 5 minutes.")
-                }
-                self.log(result)
-            }
+                try Probe.blankActiveTab(app.bundleIdentifier ?? "")
+                log("Closed \(site) (\(reason))")
+            } catch { log("Could not close \(site): \(error)") }
+            Notice.show(.blocked, "\(site) is blocked until midnight", limitReached(item))
         }
     }
 
@@ -262,7 +232,7 @@ final class Monitor: ObservableObject {
         if tracker.usage.seconds != usedSeconds { usedSeconds = tracker.usage.seconds }
         let newStatus = !lastProblem.isEmpty ? "Problem, see log" 
             : config.testMode ? "Test mode: logging only"
-            : blockEnd.map { "Limit reached: blocked until \(Self.clock($0))" } ?? "Blocking is on"
+            : blockedSites.isEmpty ? "Blocking is on" : "Limit reached: \(blockedSites.count) blocked until midnight"
         if newStatus != status { status = newStatus }
     }
 
@@ -297,5 +267,4 @@ final class Monitor: ObservableObject {
         return f
     }
     private static let stamp = formatter("yyyy-MM-dd HH:mm:ss")
-    private static func clock(_ date: Date) -> String { formatter("HH:mm").string(from: date) }
 }

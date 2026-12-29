@@ -7,15 +7,13 @@ struct SelfControlLimitsApp: App {
 
     var body: some Scene {
         // A lock replaces the hourglass while a used-up limit is blocking sites.
-        MenuBarExtra("SelfControl Limits", systemImage: monitor.blockEnd == nil ? "hourglass" : "lock.fill") {
+        MenuBarExtra("SelfControl Limits", systemImage: monitor.blockedSites.isEmpty ? "hourglass" : "lock.fill") {
             Text(monitor.status)
             Divider()
             ForEach(monitor.lines, id: \.self) { Text($0) }
             Divider()
             Button("Limits…") { LimitsWindow.show() }
             Button("Open log") { openInTextEdit(monitor.logURL) }
-            Divider()
-            Button("Quit") { NSApp.terminate(nil) }
         }
     }
 }

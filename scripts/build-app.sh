@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds build/SelfControlLimits.app. With --install, moves it to /Applications and restarts it.
+# Builds build/SelfControlLimits.app.
 set -euo pipefail
 cd "${0:A:h}/.."
 swift build -c release
@@ -28,12 +28,3 @@ P
 IDENTITY=$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')
 codesign --force --sign "${IDENTITY:--}" "$APP"
 echo "Built $APP"
-if [[ "${1:-}" == --install ]]; then
-  DEST="/Applications/SelfControl Limits.app"
-  pkill -x SelfControlLimits || true
-  while pgrep -xq SelfControlLimits; do sleep 0.2; done
-  rm -rf "$DEST"
-  mv "$APP" "$DEST"
-  open -g "$DEST"
-  echo "Installed $DEST"
-fi

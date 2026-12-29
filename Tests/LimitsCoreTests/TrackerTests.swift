@@ -83,20 +83,6 @@ final class TrackerTests: XCTestCase {
         XCTAssertThrowsError(try Config.parse(config.encoded()))
     }
 
-    func testBlockEnd() {
-        let t = Tracker(calendar: calendar)
-        XCTAssertEqual(t.blockEnd(now: date(17, 18, 0), config: config), date(17, 22, 0))     // 4 h cap
-        XCTAssertEqual(t.blockEnd(now: date(17, 21, 0), config: config), date(17, 23, 30))    // night schedule
-        XCTAssertEqual(t.blockEnd(now: date(17, 8, 0), config: config), date(17, 10, 0))      // weekday schedule
-        XCTAssertEqual(t.blockEnd(now: date(19, 8, 0), config: config), date(19, 12, 0))      // Saturday
-        XCTAssertEqual(t.blockEnd(now: date(17, 23, 40), config: config), date(18, 0, 0))     // midnight
-        XCTAssertNil(t.blockEnd(now: date(17, 23, 29, 30), config: config))                   // under a minute
-        config.maxBlockMinutes = 9999
-        XCTAssertEqual(t.blockEnd(now: date(17, 18, 0), config: config), date(17, 22, 0))     // the cap is hard
-        config.maxBlockMinutes = 2
-        XCTAssertEqual(t.blockEnd(now: date(17, 18, 0), config: config), date(17, 18, 2))     // trial block
-    }
-
     func testConfigValidation() throws {
         let data = try JSONEncoder().encode(Config.starter)
         XCTAssertEqual(try Config.parse(data), Config.starter)
@@ -105,7 +91,7 @@ final class TrackerTests: XCTestCase {
         bad.sites[0].site = "https://youtube.com/"
         XCTAssertThrowsError(try Config.parse(JSONEncoder().encode(bad)))
         bad = Config.starter
-        bad.endBlocksBefore[0].time = "25:00"
+        bad.sites[0].minutes = -1
         XCTAssertThrowsError(try Config.parse(JSONEncoder().encode(bad)))
     }
 
@@ -128,16 +114,12 @@ final class TrackerTests: XCTestCase {
         start.groups = [.init(name: "Social", minutes: 10, sites: ["a.com", "b.com"], apps: ["x"])]
         var wanted = start
         wanted.testMode = true
-        wanted.maxBlockMinutes = 1
-        wanted.endBlocksBefore.append(.init(time: "12:00", weekdaysOnly: false))
         wanted.sites = [.init(site: "a.com", minutes: 60), .init(site: "c.com", minutes: 2), .init(site: "new.com", minutes: 15)]
         wanted.apps = []
         wanted.groups = [.init(name: "Social", minutes: 90, sites: ["a.com", "d.com"])]
 
         let today = wanted.held(to: start)
         XCTAssertFalse(today.testMode)
-        XCTAssertEqual(today.maxBlockMinutes, 240)
-        XCTAssertEqual(today.endBlocksBefore, start.endBlocksBefore)
         XCTAssertEqual(today.sites, [.init(site: "a.com", minutes: 5), .init(site: "c.com", minutes: 2),
                                      .init(site: "new.com", minutes: 15), .init(site: "b.com", minutes: 5)])
         XCTAssertEqual(today.apps, start.apps)
@@ -146,7 +128,7 @@ final class TrackerTests: XCTestCase {
             "Blocking stays on today, off from tomorrow",
             "Social: 10 min today, 90 min from tomorrow", "b.com: leaves Social tomorrow", "x: leaves Social tomorrow",
             "a.com: 5 min today, 60 min from tomorrow", "b.com: 5 min today, removed tomorrow",
-            "x: 5 min today, removed tomorrow", "Shorter blocks start tomorrow",
+            "x: 5 min today, removed tomorrow",
         ])
         // The next day starts from the saved settings.
         XCTAssertEqual(wanted.held(to: wanted), wanted)
@@ -167,5 +149,27 @@ final class TrackerTests: XCTestCase {
         XCTAssertNil(left("short.com", 3))
         XCTAssertEqual(left("short.com", 4), 1)
         XCTAssertNil(left("short.com", 4, blocked: ["short.com"]))
+    }
+
+    func testHardBlockOnlyGrowsUntilTheDayIsOver() {
+        var b = HardBlock().updated(with: .init(day: "2026-12-17", sites: ["Reddit.com", "bad site", "x.com\n1.2.3.4 evil"]), today: "2026-12-17")
+        XCTAssertEqual(b, .init(day: "2026-12-17", sites: ["reddit.com"]))
+        b = b.updated(with: .init(day: "2026-12-17", sites: ["chess.com"]), today: "2026-12-17")
+        XCTAssertEqual(b.sites, ["reddit.com", "chess.com"])
+        XCTAssertEqual(b.updated(with: nil, today: "2026-12-17"), b)
+        XCTAssertEqual(b.updated(with: nil, today: "2026-12-16"), b) // clock turned back
+        XCTAssertEqual(b.updated(with: b, today: "2026-12-18"), .init(day: "2026-12-18")) // an old request is ignored
+    }
+
+    func testHostsFileKeepsEverythingElse() {
+        let original = "127.0.0.1\tlocalhost\n# BEGIN SELFCONTROL BLOCK\n0.0.0.0\tother.com\n# END SELFCONTROL BLOCK\n"
+        let blocked = HostsFile.text(original, blocking: ["reddit.com"])
+        XCTAssertTrue(blocked.hasPrefix(original))
+        XCTAssertTrue(Tracker.blockedHosts(inHostsFile: blocked).isSuperset(of: ["other.com", "reddit.com", "www.reddit.com", "redd.it"]))
+        XCTAssertEqual(HostsFile.text(blocked, blocking: ["reddit.com"]), blocked)
+        XCTAssertEqual(HostsFile.text(blocked, blocking: []), original)
+        // A section that lost its end marker does not swallow the lines after it.
+        let damaged = "\(HostsFile.begin)\n0.0.0.0\treddit.com\n10.0.0.1 printer\n0.0.0.0\tmine.com\n"
+        XCTAssertEqual(HostsFile.text(damaged, blocking: []), "10.0.0.1 printer\n0.0.0.0\tmine.com\n")
     }
 }
