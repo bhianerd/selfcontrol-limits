@@ -119,4 +119,53 @@ final class TrackerTests: XCTestCase {
         let text = "127.0.0.1 localhost\n# BEGIN SELFCONTROL BLOCK\n0.0.0.0\tyoutube.com\n::\tyoutube.com\n# END SELFCONTROL BLOCK\n1.2.3.4 other.com"
         XCTAssertEqual(Tracker.blockedHosts(inHostsFile: text), ["youtube.com"])
     }
+
+    func testLooserChangesWaitAndStricterOnesDoNot() {
+        var start = config
+        start.testMode = false
+        start.sites = [.init(site: "a.com", minutes: 5), .init(site: "b.com", minutes: 5), .init(site: "c.com", minutes: 5)]
+        start.apps = [.init(bundleID: "x", minutes: 5)]
+        start.groups = [.init(name: "Social", minutes: 10, sites: ["a.com", "b.com"], apps: ["x"])]
+        var wanted = start
+        wanted.testMode = true
+        wanted.maxBlockMinutes = 1
+        wanted.endBlocksBefore.append(.init(time: "12:00", weekdaysOnly: false))
+        wanted.sites = [.init(site: "a.com", minutes: 60), .init(site: "c.com", minutes: 2), .init(site: "new.com", minutes: 15)]
+        wanted.apps = []
+        wanted.groups = [.init(name: "Social", minutes: 90, sites: ["a.com", "d.com"])]
+
+        let today = wanted.held(to: start)
+        XCTAssertFalse(today.testMode)
+        XCTAssertEqual(today.maxBlockMinutes, 240)
+        XCTAssertEqual(today.endBlocksBefore, start.endBlocksBefore)
+        XCTAssertEqual(today.sites, [.init(site: "a.com", minutes: 5), .init(site: "c.com", minutes: 2),
+                                     .init(site: "new.com", minutes: 15), .init(site: "b.com", minutes: 5)])
+        XCTAssertEqual(today.apps, start.apps)
+        XCTAssertEqual(today.groups, [.init(name: "Social", minutes: 10, sites: ["a.com", "d.com", "b.com"], apps: ["x"])])
+        XCTAssertEqual(wanted.waitingChanges(today: today), [
+            "Blocking stays on today, off from tomorrow",
+            "Social: 10 min today, 90 min from tomorrow", "b.com: leaves Social tomorrow", "x: leaves Social tomorrow",
+            "a.com: 5 min today, 60 min from tomorrow", "b.com: 5 min today, removed tomorrow",
+            "x: 5 min today, removed tomorrow", "Shorter blocks start tomorrow",
+        ])
+        // The next day starts from the saved settings.
+        XCTAssertEqual(wanted.held(to: wanted), wanted)
+        XCTAssertEqual(wanted.waitingChanges(today: wanted), [])
+    }
+
+    func testWarnsShortlyBeforeTheLimit() {
+        var c = config
+        c.sites = [.init(site: "long.com", minutes: 30), .init(site: "short.com", minutes: 5)]
+        func left(_ host: String, _ minutes: Double, blocked: Set<String> = []) -> Int? {
+            let t = Tracker(usage: Usage(day: "2026-12-17", seconds: ["site:\(host)": minutes * 60]), calendar: calendar)
+            return t.warning(for: Sample(bundleID: "x", host: host, blockedHosts: blocked), config: c)?.minutesLeft
+        }
+        XCTAssertNil(left("long.com", 24))
+        XCTAssertEqual(left("long.com", 25), 5)
+        XCTAssertEqual(left("long.com", 29.5), 1)
+        XCTAssertNil(left("long.com", 30))
+        XCTAssertNil(left("short.com", 3))
+        XCTAssertEqual(left("short.com", 4), 1)
+        XCTAssertNil(left("short.com", 4, blocked: ["short.com"]))
+    }
 }

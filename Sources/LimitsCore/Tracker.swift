@@ -67,31 +67,47 @@ public struct Tracker {
     /// for what is in front right now.
     public mutating func record(_ sample: Sample, elapsed: TimeInterval, config: Config, now: Date) -> [OverLimit] {
         rollOver(now: now)
-        var over: [OverLimit] = []
-        func add(_ key: String, _ limit: Double, _ target: OverLimit.Target) {
-            usage.seconds[key, default: 0] += elapsed
-            if minutes(key) >= limit { over.append(OverLimit(target, key: key, limit: limit)) }
-        }
+        let open = limits(for: sample, config: config)
+        for item in open { usage.seconds[item.key, default: 0] += elapsed }
+        return open.filter { minutes($0.key) >= $0.limit }
+    }
+
+    /// Every limit that applies to what is in front, used up or not. Blocked sites are left out unless asked for.
+    public func limits(for sample: Sample, config: Config, includingBlocked: Bool = false) -> [OverLimit] {
         let host = sample.host?.lowercased()
         func isOpen(_ site: String) -> Bool {
             guard let host, Self.matches(host: host, site: site) else { return false }
-            return !sample.blockedHosts.contains(site) && !sample.blockedHosts.contains(host)
+            return includingBlocked || (!sample.blockedHosts.contains(site) && !sample.blockedHosts.contains(host))
         }
+        var found: [OverLimit] = []
         for limit in config.sites where isOpen(limit.site) {
-            add("site:\(limit.site)", limit.minutes, .site(limit.site))
+            found.append(OverLimit(.site(limit.site), key: "site:\(limit.site)", limit: limit.minutes))
         }
         for limit in config.apps where limit.bundleID == sample.bundleID {
-            add("app:\(limit.bundleID)", limit.minutes, .app(limit.bundleID))
+            found.append(OverLimit(.app(limit.bundleID), key: "app:\(limit.bundleID)", limit: limit.minutes))
         }
         // A group counts once per check, however many of its members match.
         for group in config.groups {
             if group.apps.contains(sample.bundleID) {
-                add("group:\(group.name)", group.minutes, .app(sample.bundleID))
+                found.append(OverLimit(.app(sample.bundleID), key: "group:\(group.name)", limit: group.minutes))
             } else if let site = group.sites.first(where: isOpen) {
-                add("group:\(group.name)", group.minutes, .site(site))
+                found.append(OverLimit(.site(site), key: "group:\(group.name)", limit: group.minutes))
             }
         }
-        return over
+        return found
+    }
+
+    /// The limit in front that runs out first, if it is time to warn: at 1 minute left, and also at 5 for
+    /// limits of 20 minutes or more.
+    public func warning(for sample: Sample, config: Config) -> (item: OverLimit, minutesLeft: Int)? {
+        let next = limits(for: sample, config: config)
+            .map { (item: $0, left: $0.limit - minutes($0.key)) }
+            .filter { $0.left > 0 }
+            .min { $0.left < $1.left }
+        guard let next else { return nil }
+        if next.left <= 1 { return (next.item, 1) }
+        if next.left <= 5, next.item.limit >= 20 { return (next.item, 5) }
+        return nil
     }
 
     /// Every site whose own or group limit is used up today, so one block covers them all.

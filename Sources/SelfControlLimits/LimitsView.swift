@@ -21,15 +21,26 @@ struct LimitsView: View {
                 Button("Open the file") { openInTextEdit(monitor.configURL) }
             }
             .frame(minWidth: 440, minHeight: 420)
-        } else if let config = monitor.config {
-            form(config)
+        } else if let config = monitor.config, let today = monitor.today {
+            form(config, today: today)
         } else {
             ProgressView().frame(minWidth: 440, minHeight: 420)
         }
     }
 
-    private func form(_ config: Config) -> some View {
-        Form {
+    private func form(_ config: Config, today: Config) -> some View {
+        let waiting = config.waitingChanges(today: today, appName: appName)
+        return Form {
+            if !waiting.isEmpty {
+                Section {
+                    ForEach(waiting, id: \.self) { Text($0) }
+                } header: {
+                    Text("Waiting until tomorrow")
+                } footer: {
+                    Text("Limits can't be looser than they were at the start of today. These changes begin at midnight.")
+                }
+            }
+
             Section {
                 Toggle(isOn: Binding(
                     get: { !config.testMode },
@@ -38,13 +49,16 @@ struct LimitsView: View {
                     }
                 )) {
                     Text("Block when time runs out")
-                    Text(config.testMode ? "Off: the helper only logs what it would block." : "On: sites are blocked and apps are quit.")
+                    Text(!today.testMode && config.testMode ? "Turns off at midnight. Blocking stays on today."
+                         : config.testMode ? "Off: the helper only logs what it would block." : "On: sites are blocked and apps are quit.")
                 }
             }
 
             Section {
                 ForEach(config.groups, id: \.name) { group in
-                    GroupRow(monitor: monitor, group: group, limitedSites: config.sites.map(\.site).sorted())
+                    GroupRow(monitor: monitor, group: group,
+                             todayMinutes: today.groups.first { $0.name == group.name }?.minutes ?? group.minutes,
+                             limitedSites: config.sites.map(\.site).sorted())
                 }
                 HStack {
                     TextField("New group", text: $newGroup, prompt: Text("New group, like Social"))
@@ -77,7 +91,8 @@ struct LimitsView: View {
                 if shown.isEmpty { Text(search.isEmpty ? "No site limits" : "No matching sites").foregroundStyle(.secondary) }
                 ForEach(shown, id: \.self) { site in
                     if let limit = config.sites.first(where: { $0.site == site }) {
-                        row(site, key: "site:\(site)", minutes: limit.minutes) { minutes in
+                        row(site, key: "site:\(site)", minutes: limit.minutes,
+                            today: today.sites.first { $0.site == site }?.minutes) { minutes in
                             monitor.update { c in
                                 for i in c.sites.indices where c.sites[i].site == site { c.sites[i].minutes = minutes }
                             }
@@ -90,7 +105,8 @@ struct LimitsView: View {
 
             Section("Apps") {
                 ForEach(config.apps, id: \.bundleID) { limit in
-                    row(appName(limit.bundleID), key: "app:\(limit.bundleID)", minutes: limit.minutes) { minutes in
+                    row(appName(limit.bundleID), key: "app:\(limit.bundleID)", minutes: limit.minutes,
+                        today: today.apps.first { $0.bundleID == limit.bundleID }?.minutes) { minutes in
                         monitor.update { c in
                             for i in c.apps.indices where c.apps[i].bundleID == limit.bundleID { c.apps[i].minutes = minutes }
                         }
@@ -111,15 +127,16 @@ struct LimitsView: View {
         }
     }
 
-    private func row(_ name: String, key: String, minutes: Double, set: @escaping (Double) -> Void, remove: @escaping () -> Void) -> some View {
+    private func row(_ name: String, key: String, minutes: Double, today: Double?, set: @escaping (Double) -> Void, remove: @escaping () -> Void) -> some View {
         let used = (monitor.usedSeconds[key] ?? 0) / 60
+        let reached = used >= (today ?? minutes)
         return HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
                 if used > 0 {
-                    Text(used >= minutes ? "Limit reached: \(Int(used)) min used" : "\(Int(used)) min used today")
+                    Text(reached ? "Limit reached: \(Int(used)) min used" : "\(Int(used)) min used today")
                         .font(.caption)
-                        .foregroundStyle(used >= minutes ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(reached ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                 }
             }
             Spacer()
@@ -167,6 +184,7 @@ struct LimitsView: View {
 struct GroupRow: View {
     @ObservedObject var monitor: Monitor
     let group: Config.Group
+    let todayMinutes: Double
     let limitedSites: [String]
     @State private var expanded = true
     @State private var newSite = ""
@@ -201,10 +219,10 @@ struct GroupRow: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(group.name)
-                    Text(used >= group.minutes && used > 0 ? "Limit reached: \(Int(used)) min used"
+                    Text(used >= todayMinutes && used > 0 ? "Limit reached: \(Int(used)) min used"
                          : "\(Int(used)) min used today, \(group.sites.count + group.apps.count) in group")
                         .font(.caption)
-                        .foregroundStyle(used >= group.minutes && used > 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(used >= todayMinutes && used > 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                 }
                 Spacer()
                 MinutesField(name: group.name, minutes: group.minutes) { minutes in change { $0.minutes = minutes } }

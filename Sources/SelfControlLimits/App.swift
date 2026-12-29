@@ -6,7 +6,8 @@ struct SelfControlLimitsApp: App {
     @StateObject private var monitor = Monitor.shared
 
     var body: some Scene {
-        MenuBarExtra("SelfControl Limits", systemImage: "hourglass") {
+        // A lock replaces the hourglass while a used-up limit is blocking sites.
+        MenuBarExtra("SelfControl Limits", systemImage: monitor.blockEnd == nil ? "hourglass" : "lock.fill") {
             Text(monitor.status)
             Divider()
             ForEach(monitor.lines, id: \.self) { Text($0) }
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 enum LimitsWindow {
     private static var window: NSWindow?
+    private static var closeObserver: NSObjectProtocol?
 
     static func show() {
         if window == nil {
@@ -39,8 +41,12 @@ enum LimitsWindow {
             new.setContentSize(NSSize(width: 520, height: 640))
             new.isReleasedWhenClosed = false
             new.center()
+            closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: new, queue: .main) { _ in
+                MainActor.assumeIsolated { _ = NSApp.setActivationPolicy(.accessory) }
+            }
             window = new
         }
+        NSApp.setActivationPolicy(.regular) // in the Dock while the window is open
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }
