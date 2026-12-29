@@ -30,6 +30,8 @@ public struct Config: Codable, Equatable {
     public var groups: [Group]
 
     public static let defaultMinutes: Double = 5
+    /// A whole day.
+    public static let maxMinutes: Double = 1440
 
     public static let starter = Config(
         testMode: true,
@@ -93,9 +95,15 @@ public struct Config: Codable, Equatable {
               Set(config.groups.map(\.name)).count == config.groups.count else {
             throw Invalid(description: "each group needs its own name")
         }
-        guard config.sites.allSatisfy({ $0.minutes >= 0 }), config.apps.allSatisfy({ $0.minutes >= 0 }),
-              config.groups.allSatisfy({ $0.minutes >= 0 }) else {
-            throw Invalid(description: "minutes must not be negative")
+        // A site or app listed twice would count each moment twice and run out at double speed.
+        guard Set(config.sites.map(\.site)).count == config.sites.count,
+              Set(config.apps.map(\.bundleID)).count == config.apps.count else {
+            throw Invalid(description: "each site and app may only have one limit")
+        }
+        // The same range the window allows; a huge number would crash when shown as whole minutes.
+        let minutes = config.sites.map(\.minutes) + config.apps.map(\.minutes) + config.groups.map(\.minutes)
+        guard minutes.allSatisfy({ (0...maxMinutes).contains($0) }) else {
+            throw Invalid(description: "minutes must be between 0 and \(Int(maxMinutes))")
         }
         return config
     }

@@ -38,16 +38,30 @@ func flushDNS() {
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 var block = (try? JSONDecoder().decode(HardBlock.self, from: Data(contentsOf: state))) ?? HardBlock()
 var lastError = ""
+/// An ended block whose state file could not be saved yet; the save is retried on each pass.
+var unsaved = false
 print("Blocker started")
 
 while true {
     autoreleasepool {
         do {
             let new = block.updated(with: readRequest(), now: Date())
-            if new != block {
-                try JSONEncoder().encode(new).write(to: state, options: .atomic)
-                block = new
-                print(new.sites.isEmpty ? "\(Date()) nothing blocked" : "\(Date()) blocked until \(new.until): \(new.sites.joined(separator: ", "))")
+            var saveError: Error?
+            if new != block || unsaved {
+                do {
+                    try JSONEncoder().encode(new).write(to: state, options: .atomic)
+                    unsaved = false
+                } catch {
+                    // A block is only added once it is saved, but ending one must not wait on the state file:
+                    // a stale copy of an ended block is cleared again on the next start.
+                    guard new.sites.isEmpty else { throw error }
+                    unsaved = true
+                    saveError = error
+                }
+                if new != block {
+                    block = new
+                    print(new.sites.isEmpty ? "\(Date()) nothing blocked" : "\(Date()) blocked until \(new.until): \(new.sites.joined(separator: ", "))")
+                }
             }
             let old = try String(contentsOf: hosts, encoding: .utf8)
             let wanted = HostsFile.text(old, blocking: block.sites)
@@ -56,6 +70,7 @@ while true {
                 try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: hosts.path)
                 flushDNS()
             }
+            if let saveError { throw saveError }
             lastError = ""
         } catch {
             if lastError != "\(error)" { print("Problem: \(error)") }
