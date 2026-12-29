@@ -1,0 +1,122 @@
+import XCTest
+@testable import LimitsCore
+
+final class TrackerTests: XCTestCase {
+    var calendar: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "America/Chicago")!
+        return c
+    }()
+
+    func date(_ day: Int, _ h: Int, _ m: Int, _ s: Int = 0) -> Date { // December 2026; the 17th is a Thursday
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: h, minute: m, second: s))!
+    }
+
+    var config: Config = {
+        var c = Config.starter
+        c.sites = [.init(site: "youtube.com", minutes: 30)]
+        return c
+    }()
+
+    func testLimitIsReachedOnlyAfterTheAllowance() {
+        var t = Tracker(calendar: calendar)
+        let s = Sample(bundleID: "com.google.Chrome", host: "www.youtube.com")
+        for _ in 0..<179 { XCTAssertEqual(t.record(s, elapsed: 10, config: config, now: date(17, 20, 0)), []) }
+        XCTAssertEqual(t.record(s, elapsed: 10, config: config, now: date(17, 20, 0)),
+                       [OverLimit(.site("youtube.com"), key: "site:youtube.com", limit: 30)])
+        XCTAssertEqual(t.sitesOverLimit(config: config), ["youtube.com"])
+    }
+
+    func testOnlyMatchingHostsCount() {
+        var t = Tracker(calendar: calendar)
+        for host in ["notyoutube.com", "youtube.com.evil.org", "github.com"] {
+            _ = t.record(Sample(bundleID: "x", host: host), elapsed: 9999, config: config, now: date(17, 20, 0))
+        }
+        XCTAssertEqual(t.usage.seconds, [:])
+        _ = t.record(Sample(bundleID: "x", host: "m.youtube.com"), elapsed: 60, config: config, now: date(17, 20, 0))
+        XCTAssertEqual(t.minutes("site:youtube.com"), 1)
+    }
+
+    func testBlockedPagesDoNotCount() {
+        var t = Tracker(calendar: calendar)
+        let s = Sample(bundleID: "x", host: "www.youtube.com", blockedHosts: ["youtube.com"])
+        XCTAssertEqual(t.record(s, elapsed: 9999, config: config, now: date(17, 12, 0)), [])
+        XCTAssertEqual(t.usage.seconds, [:])
+    }
+
+    func testCountResetsAtMidnight() {
+        var t = Tracker(calendar: calendar)
+        let s = Sample(bundleID: "x", host: "youtube.com")
+        XCTAssertFalse(t.record(s, elapsed: 1800, config: config, now: date(17, 23, 59, 50)).isEmpty)
+        XCTAssertTrue(t.record(s, elapsed: 10, config: config, now: date(18, 0, 0, 0)).isEmpty)
+        XCTAssertEqual(t.usage.seconds["site:youtube.com"], 10)
+    }
+
+    func testAppLimit() {
+        config.apps = [.init(bundleID: "com.hnc.Discord", minutes: 1)]
+        var t = Tracker(calendar: calendar)
+        XCTAssertEqual(t.record(Sample(bundleID: "com.hnc.Discord"), elapsed: 60, config: config, now: date(17, 20, 0)),
+                       [OverLimit(.app("com.hnc.Discord"), key: "app:com.hnc.Discord", limit: 1)])
+    }
+
+    func testGroupSharesOneAllowance() {
+        config.groups = [.init(name: "Fun", minutes: 3, sites: ["reddit.com", "chess.com"], apps: ["com.hnc.Discord"])]
+        var t = Tracker(calendar: calendar)
+        let now = date(17, 20, 0)
+        XCTAssertEqual(t.record(Sample(bundleID: "chrome", host: "www.reddit.com"), elapsed: 60, config: config, now: now), [])
+        XCTAssertEqual(t.record(Sample(bundleID: "com.hnc.Discord"), elapsed: 60, config: config, now: now), [])
+        XCTAssertEqual(t.sitesOverLimit(config: config), [])
+        XCTAssertEqual(t.record(Sample(bundleID: "chrome", host: "chess.com"), elapsed: 60, config: config, now: now),
+                       [OverLimit(.site("chess.com"), key: "group:Fun", limit: 3)])
+        XCTAssertEqual(t.sitesOverLimit(config: config), ["reddit.com", "chess.com"])
+        XCTAssertEqual(t.record(Sample(bundleID: "com.hnc.Discord"), elapsed: 1, config: config, now: now),
+                       [OverLimit(.app("com.hnc.Discord"), key: "group:Fun", limit: 3)])
+        // Blocked pages do not use up the group, and a member's own limit still counts separately.
+        _ = t.record(Sample(bundleID: "chrome", host: "reddit.com", blockedHosts: ["reddit.com"]), elapsed: 60, config: config, now: now)
+        XCTAssertEqual(t.usage.seconds, ["group:Fun": 181])
+    }
+
+    func testConfigWithoutGroupsStillLoads() throws {
+        let old = #"{"testMode":true,"maxBlockMinutes":240,"sites":[],"apps":[],"endBlocksBefore":[]}"#
+        XCTAssertEqual(try Config.parse(Data(old.utf8)).groups, [])
+        config.groups = [.init(name: "A", minutes: 5), .init(name: "A", minutes: 5)]
+        XCTAssertThrowsError(try Config.parse(config.encoded()))
+    }
+
+    func testBlockEnd() {
+        let t = Tracker(calendar: calendar)
+        XCTAssertEqual(t.blockEnd(now: date(17, 18, 0), config: config), date(17, 22, 0))     // 4 h cap
+        XCTAssertEqual(t.blockEnd(now: date(17, 21, 0), config: config), date(17, 23, 30))    // night schedule
+        XCTAssertEqual(t.blockEnd(now: date(17, 8, 0), config: config), date(17, 10, 0))      // weekday schedule
+        XCTAssertEqual(t.blockEnd(now: date(19, 8, 0), config: config), date(19, 12, 0))      // Saturday
+        XCTAssertEqual(t.blockEnd(now: date(17, 23, 40), config: config), date(18, 0, 0))     // midnight
+        XCTAssertNil(t.blockEnd(now: date(17, 23, 29, 30), config: config))                   // under a minute
+        config.maxBlockMinutes = 9999
+        XCTAssertEqual(t.blockEnd(now: date(17, 18, 0), config: config), date(17, 22, 0))     // the cap is hard
+        config.maxBlockMinutes = 2
+        XCTAssertEqual(t.blockEnd(now: date(17, 18, 0), config: config), date(17, 18, 2))     // trial block
+    }
+
+    func testConfigValidation() throws {
+        let data = try JSONEncoder().encode(Config.starter)
+        XCTAssertEqual(try Config.parse(data), Config.starter)
+        XCTAssertTrue(Config.starter.testMode)
+        var bad = Config.starter
+        bad.sites[0].site = "https://youtube.com/"
+        XCTAssertThrowsError(try Config.parse(JSONEncoder().encode(bad)))
+        bad = Config.starter
+        bad.endBlocksBefore[0].time = "25:00"
+        XCTAssertThrowsError(try Config.parse(JSONEncoder().encode(bad)))
+    }
+
+    func testDomainFromInput() {
+        XCTAssertEqual(Config.domain(from: " https://www.Reddit.com/r/all?x=1 "), "reddit.com")
+        XCTAssertEqual(Config.domain(from: "news.ycombinator.com"), "news.ycombinator.com")
+        for bad in ["", "reddit", "not a site", "https://"] { XCTAssertNil(Config.domain(from: bad), bad) }
+    }
+
+    func testHostsFile() {
+        let text = "127.0.0.1 localhost\n# BEGIN SELFCONTROL BLOCK\n0.0.0.0\tyoutube.com\n::\tyoutube.com\n# END SELFCONTROL BLOCK\n1.2.3.4 other.com"
+        XCTAssertEqual(Tracker.blockedHosts(inHostsFile: text), ["youtube.com"])
+    }
+}
