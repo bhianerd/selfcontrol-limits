@@ -14,7 +14,7 @@ public struct Usage: Codable, Equatable {
 public struct Sample {
     public var bundleID: String
     public var host: String?
-    /// Hosts SelfControl is blocking now. Time on their error pages is not counted.
+    /// Hosts that are blocked now. Time on their error pages is not counted.
     public var blockedHosts: Set<String>
     public init(bundleID: String, host: String? = nil, blockedHosts: Set<String> = []) {
         self.bundleID = bundleID
@@ -42,7 +42,7 @@ public struct Tracker {
     public private(set) var usage: Usage
     public var calendar: Calendar
 
-    public init(usage: Usage = Usage(), calendar: Calendar = .current) {
+    public init(usage: Usage = Usage(), calendar: Calendar = .autoupdatingCurrent) {
         self.usage = usage
         self.calendar = calendar
     }
@@ -58,7 +58,12 @@ public struct Tracker {
 
     public mutating func rollOver(now: Date) {
         let today = dayKey(now)
-        if usage.day != today { usage = Usage(day: today) }
+        if usage.day < today { usage = Usage(day: today) }
+        usage.day = today // going back a day, by clock or time zone, is not a fresh allowance
+    }
+
+    public func endOfDay(_ date: Date) -> Date {
+        calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date))!
     }
 
     public func minutes(_ key: String) -> Double { (usage.seconds[key] ?? 0) / 60 }
@@ -118,31 +123,13 @@ public struct Tracker {
         return (own + grouped).filter { seen.insert($0).inserted }
     }
 
-    /// The end of a block starting now: the earliest of the cap, midnight and the next scheduled boundary.
-    /// Nil when less than a minute is left.
-    public func blockEnd(now: Date, config: Config) -> Date? {
-        let cap = min(config.maxBlockMinutes, Config.hardMaxBlockMinutes)
-        var end = now.addingTimeInterval(cap * 60)
-        let startOfDay = calendar.startOfDay(for: now)
-        if let midnight = calendar.date(byAdding: .day, value: 1, to: startOfDay) { end = min(end, midnight) }
-        let weekday = calendar.component(.weekday, from: now) // 1 = Sunday, 7 = Saturday
-        let isWeekday = (2...6).contains(weekday)
-        for boundary in config.endBlocksBefore where isWeekday || !boundary.weekdaysOnly {
-            guard let (h, m) = boundary.hourMinute,
-                  let date = calendar.date(bySettingHour: h, minute: m, second: 0, of: now),
-                  date > now else { continue }
-            end = min(end, date)
-        }
-        return end.timeIntervalSince(now) >= 60 ? end : nil
-    }
-
-    /// Domains in SelfControl's section of /etc/hosts.
+    /// Domains blocked in /etc/hosts, by this app or by SelfControl.
     public static func blockedHosts(inHostsFile text: String) -> Set<String> {
         var inside = false
         var hosts: Set<String> = []
         for line in text.split(separator: "\n") {
-            if line.contains("BEGIN SELFCONTROL BLOCK") { inside = true; continue }
-            if line.contains("END SELFCONTROL BLOCK") { inside = false; continue }
+            if line.contains("BEGIN SELFCONTROL") { inside = true; continue }
+            if line.contains("END SELFCONTROL") { inside = false; continue }
             guard inside, !line.hasPrefix("#") else { continue }
             let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
             if parts.count >= 2 { hosts.insert(parts[1].lowercased()) }

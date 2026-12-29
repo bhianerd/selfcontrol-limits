@@ -7,6 +7,7 @@ let package = Package(
     targets: [
         .target(name: "LimitsCore"),
         .executableTarget(name: "SelfControlLimits", dependencies: ["LimitsCore"]),
+        .executableTarget(name: "LimitsBlocker", dependencies: ["LimitsCore"]),
         .testTarget(name: "LimitsCoreTests", dependencies: ["LimitsCore"]),
     ]
 )

@@ -123,7 +123,7 @@ struct LimitsView: View {
             Button("Start blocking") { monitor.update { $0.testMode = false } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("A SelfControl block can't be stopped early. It lasts up to \(Int(min(config.maxBlockMinutes, Config.hardMaxBlockMinutes))) minutes and ends by midnight.")
+            Text("Once a site's time is used up, it is blocked in every browser until midnight. That can't be undone early.")
         }
     }
 

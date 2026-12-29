@@ -12,9 +12,6 @@ extension Config {
     public func held(to start: Config) -> Config {
         var held = self
         held.testMode = testMode && start.testMode
-        held.maxBlockMinutes = max(maxBlockMinutes, start.maxBlockMinutes)
-        // An added cut-off would end blocks sooner.
-        held.endBlocksBefore = endBlocksBefore.filter(start.endBlocksBefore.contains)
         for old in start.sites {
             let matches = held.sites.indices.filter { held.sites[$0].site == old.site }
             if matches.isEmpty { held.sites.append(old) }
@@ -57,9 +54,6 @@ extension Config {
         for limit in today.sites { compare(limit.site, limit.minutes, sites.first { $0.site == limit.site }?.minutes) }
         for limit in today.apps {
             compare(appName(limit.bundleID), limit.minutes, apps.first { $0.bundleID == limit.bundleID }?.minutes)
-        }
-        if maxBlockMinutes != today.maxBlockMinutes || endBlocksBefore != today.endBlocksBefore {
-            changes.append("Shorter blocks start tomorrow")
         }
         return changes
     }
