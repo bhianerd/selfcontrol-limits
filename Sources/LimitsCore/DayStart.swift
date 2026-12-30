@@ -34,22 +34,22 @@ extension Config {
         return held
     }
 
-    /// What will loosen tomorrow, given the limits in force `today`.
+    /// What will loosen at the next reset, given the limits in force `today`.
     public func waitingChanges(today: Config, appName: (String) -> String = { $0 }) -> [String] {
         var changes: [String] = []
         func compare(_ name: String, _ now: Double, _ next: Double?) {
             if let next {
-                if next != now { changes.append("\(name): \(Int(now)) min today, \(Int(next)) min from tomorrow") }
-            } else { changes.append("\(name): \(Int(now)) min today, removed tomorrow") }
+                if next != now { changes.append("\(name): \(Int(now)) min today, \(Int(next)) min from 8 AM") }
+            } else { changes.append("\(name): \(Int(now)) min today, removed at 8 AM") }
         }
-        if testMode && !today.testMode { changes.append("Blocking stays on today, off from tomorrow") }
+        if testMode && !today.testMode { changes.append("Blocking stays on today, off from 8 AM") }
         for group in today.groups {
             let next = groups.first { $0.name == group.name }
             compare(group.name, group.minutes, next?.minutes)
             guard let next else { continue }
             let leaving = group.sites.filter { !next.sites.contains($0) }
                 + group.apps.filter { !next.apps.contains($0) }.map(appName)
-            for member in leaving { changes.append("\(member): leaves \(group.name) tomorrow") }
+            for member in leaving { changes.append("\(member): leaves \(group.name) at 8 AM") }
         }
         for limit in today.sites { compare(limit.site, limit.minutes, sites.first { $0.site == limit.site }?.minutes) }
         for limit in today.apps {

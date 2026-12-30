@@ -39,6 +39,9 @@ public struct OverLimit: Equatable {
 }
 
 public struct Tracker {
+    /// The hour a new day starts, so a late night still counts toward the day before.
+    static let resetHour = 8
+
     public private(set) var usage: Usage
     public var calendar: Calendar
 
@@ -52,7 +55,10 @@ public struct Tracker {
     }
 
     public func dayKey(_ date: Date) -> String {
-        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        // By the clock, not by subtracting hours, so a daylight saving change does not move the reset.
+        let early = calendar.component(.hour, from: date) < Self.resetHour
+        let day = early ? calendar.date(byAdding: .day, value: -1, to: date)! : date
+        let c = calendar.dateComponents([.year, .month, .day], from: day)
         return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
     }
 
@@ -63,7 +69,7 @@ public struct Tracker {
     }
 
     public func endOfDay(_ date: Date) -> Date {
-        calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date))!
+        calendar.nextDate(after: date, matching: DateComponents(hour: Self.resetHour, minute: 0, second: 0), matchingPolicy: .nextTime)!
     }
 
     public func minutes(_ key: String) -> Double { (usage.seconds[key] ?? 0) / 60 }
