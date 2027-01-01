@@ -165,20 +165,26 @@ final class TrackerTests: XCTestCase {
         XCTAssertEqual(wanted.waitingChanges(today: wanted), [])
     }
 
-    func testWarnsShortlyBeforeTheLimit() {
+    func testWarnsAtHalfThenFiveThenOne() {
         var c = config
-        c.sites = [.init(site: "long.com", minutes: 30), .init(site: "short.com", minutes: 5)]
-        func left(_ host: String, _ minutes: Double, blocked: Set<String> = []) -> Int? {
-            let t = Tracker(usage: Usage(day: "2026-12-17", seconds: ["site:\(host)": minutes * 60]), calendar: calendar)
-            return t.warning(for: Sample(bundleID: "x", host: host, blockedHosts: blocked), config: c)?.minutesLeft
+        c.sites = [.init(site: "long.com", minutes: 30), .init(site: "short.com", minutes: 5), .init(site: "tiny.com", minutes: 1)]
+        func warning(_ host: String, _ used: Double, blocked: Set<String> = []) -> [Double]? { // [mark, minutes left]
+            let t = Tracker(usage: Usage(day: "2026-12-17", seconds: ["site:\(host)": used * 60]), calendar: calendar)
+            return t.warning(for: Sample(bundleID: "x", host: host, blockedHosts: blocked), config: c).map { [$0.mark, $0.minutesLeft] }
         }
-        XCTAssertNil(left("long.com", 24))
-        XCTAssertEqual(left("long.com", 25), 5)
-        XCTAssertEqual(left("long.com", 29.5), 1)
-        XCTAssertNil(left("long.com", 30))
-        XCTAssertNil(left("short.com", 3))
-        XCTAssertEqual(left("short.com", 4), 1)
-        XCTAssertNil(left("short.com", 4, blocked: ["short.com"]))
+        XCTAssertNil(warning("long.com", 14.5))
+        XCTAssertEqual(warning("long.com", 15), [15, 15])
+        XCTAssertEqual(warning("long.com", 24), [15, 6])
+        XCTAssertEqual(warning("long.com", 25), [5, 5])
+        XCTAssertEqual(warning("long.com", 29.5), [1, 0.5])
+        XCTAssertNil(warning("long.com", 30))
+        // No warning at 5 minutes left when that is the whole limit.
+        XCTAssertNil(warning("short.com", 0))
+        XCTAssertEqual(warning("short.com", 2.5), [2.5, 2.5])
+        XCTAssertEqual(warning("short.com", 4), [1, 1])
+        XCTAssertNil(warning("tiny.com", 0.25))
+        XCTAssertEqual(warning("tiny.com", 0.5), [0.5, 0.5])
+        XCTAssertNil(warning("short.com", 4, blocked: ["short.com"]))
     }
 
     func testHardBlockOnlyGrowsUntilItEnds() {

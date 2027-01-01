@@ -199,11 +199,12 @@ final class Monitor: ObservableObject {
     }
 
     private func warnIfClose(_ sample: Sample, config: Config) {
-        guard let (item, left) = tracker.warning(for: sample, config: config),
-              warned.insert("\(tracker.usage.day) \(item.key) \(item.limit) \(left)").inserted else { return }
-        log("Warned: \(item.key) has \(left) min left")
-        Notice.show(.warning, left == 1 ? "About 1 minute left" : "\(left) minutes left",
-                    "\(name(item.key)) is close to its \(Int(item.limit)) min limit for today.")
+        guard let (item, mark, left) = tracker.warning(for: sample, config: config),
+              warned.insert("\(tracker.usage.day) \(item.key) \(item.limit) \(mark)").inserted else { return }
+        log("Warned: \(item.key) has \(String(format: "%.1f", left)) min left")
+        let shown = max(1, Int(left.rounded()))
+        Notice.show(.warning, left < 0.75 ? "Less than a minute left" : shown == 1 ? "About 1 minute left" : "About \(shown) minutes left",
+                    "That's what remains of today's \(Int(item.limit)) min for \(name(item.key)).")
     }
 
     private func limitReached(_ item: OverLimit) -> String {
