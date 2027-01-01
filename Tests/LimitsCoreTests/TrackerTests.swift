@@ -44,12 +44,33 @@ final class TrackerTests: XCTestCase {
         XCTAssertEqual(t.usage.seconds, [:])
     }
 
-    func testCountResetsAtMidnight() {
+    func testCountResetsAtEightInTheMorning() {
         var t = Tracker(calendar: calendar)
         let s = Sample(bundleID: "x", host: "youtube.com")
-        XCTAssertFalse(t.record(s, elapsed: 1800, config: config, now: date(17, 23, 59, 50)).isEmpty)
-        XCTAssertTrue(t.record(s, elapsed: 10, config: config, now: date(18, 0, 0, 0)).isEmpty)
+        XCTAssertFalse(t.record(s, elapsed: 1800, config: config, now: date(18, 7, 59, 50)).isEmpty)
+        XCTAssertTrue(t.record(s, elapsed: 10, config: config, now: date(18, 8, 0, 0)).isEmpty)
         XCTAssertEqual(t.usage.seconds["site:youtube.com"], 10)
+    }
+
+    func testDayRunsFromEightToEight() {
+        let t = Tracker(calendar: calendar)
+        XCTAssertEqual(t.dayKey(date(18, 1, 30)), "2026-12-17")
+        XCTAssertEqual(t.dayKey(date(18, 8, 0)), "2026-12-18")
+        XCTAssertEqual(t.endOfDay(date(17, 23, 0)), date(18, 8, 0))
+        XCTAssertEqual(t.endOfDay(date(18, 1, 30)), date(18, 8, 0))
+        XCTAssertEqual(t.endOfDay(date(18, 8, 0)), date(19, 8, 0))
+    }
+
+    func testResetStaysAtEightWhenTheClocksChange() {
+        let t = Tracker(calendar: calendar)
+        for (month, day) in [(3, 14), (11, 7)] { // 2027
+            func at(_ d: Int, _ h: Int, _ m: Int = 0) -> Date {
+                calendar.date(from: DateComponents(year: 2027, month: month, day: d, hour: h, minute: m))!
+            }
+            XCTAssertEqual(t.endOfDay(at(day - 1, 22)), at(day, 8))
+            XCTAssertEqual(t.dayKey(at(day, 7, 59)), t.dayKey(at(day - 1, 22)))
+            XCTAssertNotEqual(t.dayKey(at(day, 8)), t.dayKey(at(day, 7, 59)))
+        }
     }
 
     func testAppLimit() {
@@ -134,10 +155,10 @@ final class TrackerTests: XCTestCase {
         XCTAssertEqual(today.apps, start.apps)
         XCTAssertEqual(today.groups, [.init(name: "Social", minutes: 10, sites: ["a.com", "d.com", "b.com"], apps: ["x"])])
         XCTAssertEqual(wanted.waitingChanges(today: today), [
-            "Blocking stays on today, off from tomorrow",
-            "Social: 10 min today, 90 min from tomorrow", "b.com: leaves Social tomorrow", "x: leaves Social tomorrow",
-            "a.com: 5 min today, 60 min from tomorrow", "b.com: 5 min today, removed tomorrow",
-            "x: 5 min today, removed tomorrow",
+            "Blocking stays on today, off from 8 AM",
+            "Social: 10 min today, 90 min from 8 AM", "b.com: leaves Social at 8 AM", "x: leaves Social at 8 AM",
+            "a.com: 5 min today, 60 min from 8 AM", "b.com: 5 min today, removed at 8 AM",
+            "x: 5 min today, removed at 8 AM",
         ])
         // The next day starts from the saved settings.
         XCTAssertEqual(wanted.held(to: wanted), wanted)
@@ -183,7 +204,7 @@ final class TrackerTests: XCTestCase {
         var t = Tracker(usage: Usage(day: "2026-12-18", seconds: ["site:youtube.com": 60]), calendar: calendar)
         t.rollOver(now: date(17, 23, 0))
         XCTAssertEqual(t.usage, Usage(day: "2026-12-17", seconds: ["site:youtube.com": 60]))
-        t.rollOver(now: date(18, 0, 0))
+        t.rollOver(now: date(18, 8, 0))
         XCTAssertEqual(t.usage, Usage(day: "2026-12-18"))
     }
 

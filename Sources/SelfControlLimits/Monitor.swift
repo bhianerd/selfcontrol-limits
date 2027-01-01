@@ -15,7 +15,7 @@ final class Monitor: ObservableObject {
     @Published private(set) var configProblem: String?
     @Published private(set) var usedSeconds: [String: Double] = [:]
 
-    /// Sites blocked until midnight because their limit is used up.
+    /// Sites blocked until 8 AM because their limit is used up.
     @Published private(set) var blockedSites: [String] = []
 
     static let interval: TimeInterval = 10
@@ -111,7 +111,7 @@ final class Monitor: ObservableObject {
         let waiting = config?.waitingChanges(today: new) ?? []
         if waiting != lastWaiting {
             lastWaiting = waiting
-            if !waiting.isEmpty { log("Waiting until tomorrow: \(waiting.joined(separator: "; "))") }
+            if !waiting.isEmpty { log("Waiting until 8 AM: \(waiting.joined(separator: "; "))") }
         }
     }
 
@@ -170,17 +170,17 @@ final class Monitor: ObservableObject {
         for item in config.testMode ? over : Array(over.prefix(1)) { act(on: item, app: app, config: config, now: now) }
     }
 
-    /// Asks the root blocker to block every site over its limit. It only ever adds sites, and clears them at midnight.
+    /// Asks the root blocker to block every site over its limit. It only ever adds sites, and clears them at 8 AM.
     private func requestBlock(_ config: Config, front: String?, blocked: Set<String>, now: Date) {
-        let midnight = tracker.endOfDay(now)
-        var new = request.until == midnight ? request : HardBlock(until: midnight)
+        let reset = tracker.endOfDay(now)
+        var new = request.until == reset ? request : HardBlock(until: reset)
         for site in tracker.sitesOverLimit(config: config) where !new.sites.contains(site) { new.sites.append(site) }
         // The exact address in front covers subdomains the blocker does not know, like community.fandom.com.
         if let front, !new.sites.contains(where: { HostsFile.names(for: $0).contains(front) }) { new.sites.append(front) }
         if new != request {
             do {
                 try JSONEncoder().encode(new).write(to: requestURL, options: .atomic)
-                if !new.sites.isEmpty { log("Blocking until midnight: \(new.sites.joined(separator: ", "))") }
+                if !new.sites.isEmpty { log("Blocking until 8 AM: \(new.sites.joined(separator: ", "))") }
                 request = new
                 requestedAt = now
                 problem("request", nil)
@@ -239,7 +239,7 @@ final class Monitor: ObservableObject {
                 closed = true
                 log("Closed \(site) (\(reason))")
             } catch { log("Could not close \(site): \(error)") }
-            Notice.show(.blocked, lastProblem["blocker"] == nil ? "\(site) is blocked until midnight"
+            Notice.show(.blocked, lastProblem["blocker"] == nil ? "\(site) is blocked until 8 AM"
                         : closed ? "\(site) was closed" : "Limit reached", limitReached(item))
         }
     }
@@ -256,7 +256,7 @@ final class Monitor: ObservableObject {
         if tracker.usage.seconds != usedSeconds { usedSeconds = tracker.usage.seconds }
         let newStatus = !lastProblem.isEmpty ? "Problem, see log" 
             : config.testMode ? "Test mode: logging only"
-            : blockedSites.isEmpty ? "Blocking is on" : "Limit reached: \(blockedSites.count) blocked until midnight"
+            : blockedSites.isEmpty ? "Blocking is on" : "Limit reached: \(blockedSites.count) blocked until 8 AM"
         if newStatus != status { status = newStatus }
     }
 

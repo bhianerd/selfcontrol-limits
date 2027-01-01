@@ -8,14 +8,14 @@ DAEMON=/Library/LaunchDaemons/$ID.blocker.plist
 launchctl bootout system/$ID.blocker 2>/dev/null
 sleep 1
 # The blocker saves a block before it writes /etc/hosts, so its saved end time counts too.
-# It is in seconds since 2001, the format Swift's JSONEncoder uses for dates.
+# It is in seconds since 2001, the format JSONEncoder uses for dates.
 STATE='/Library/Application Support/SelfControlLimits/blocked.json'
 UNTIL=\$(plutil -extract until raw -o - "\$STATE" 2>/dev/null || echo 0)
 UNTIL=\${UNTIL%.*}
-case "\$UNTIL" in ''|*[!0-9-]*) UNTIL=0 ;; esac
+[ "\$UNTIL" -eq "\$UNTIL" ] 2>/dev/null || UNTIL=0
 if grep -q 'BEGIN SELFCONTROL LIMITS BLOCK' /etc/hosts || [ "\$UNTIL" -gt \$((\$(date +%s) - 978307200)) ]; then
   for try in 1 2 3 4 5; do launchctl bootstrap system "\$DAEMON" && break; sleep 1; done
-  echo 'A block is running until midnight. Try again after that.' >&2
+  echo 'A block is running until 8 AM. Try again after that.' >&2
   exit 1
 fi
 rm -f /Library/PrivilegedHelperTools/$ID.blocker "\$DAEMON"

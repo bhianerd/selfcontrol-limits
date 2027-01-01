@@ -35,9 +35,9 @@ struct LimitsView: View {
                 Section {
                     ForEach(waiting, id: \.self) { Text($0) }
                 } header: {
-                    Text("Waiting until tomorrow")
+                    Text("Waiting until 8 AM")
                 } footer: {
-                    Text("Limits can't be looser than they were at the start of today. These changes begin at midnight.")
+                    Text("Limits can't be looser than they were at the start of today. These changes begin at 8 AM.")
                 }
             }
 
@@ -49,7 +49,7 @@ struct LimitsView: View {
                     }
                 )) {
                     Text("Block when time runs out")
-                    Text(!today.testMode && config.testMode ? "Turns off at midnight. Blocking stays on today."
+                    Text(!today.testMode && config.testMode ? "Turns off at 8 AM. Blocking stays on today."
                          : config.testMode ? "Off: the helper only logs what it would block." : "On: sites are blocked and apps are quit.")
                 }
             }
@@ -123,7 +123,7 @@ struct LimitsView: View {
             Button("Start blocking") { monitor.update { $0.testMode = false } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Once a site's time is used up, it is blocked in every browser until midnight. That can't be undone early.")
+            Text("Once a site's time is used up, it is blocked in every browser until 8 AM. That can't be undone early.")
         }
     }
 
