@@ -154,10 +154,10 @@ struct LimitsView: View {
             siteError = "\(site) already has a limit"
             return
         }
+        siteError = nil
         let saved = monitor.update { $0.sites.append(.init(site: site, minutes: newMinutes)) }
         guard saved else { return } // keep what was typed; the log says why
         newSite = ""
-        siteError = nil
     }
 
     private var trimmedGroup: String { newGroup.trimmingCharacters(in: .whitespaces) }
