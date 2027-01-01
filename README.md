@@ -20,7 +20,7 @@ Files are in `~/Library/Application Support/SelfControlLimits`: `config.json` (l
 - Test mode only logs. Turn it off in the window, or set `testMode` to `false`, to block for real.
 - A small blocker runs as root and lists used-up sites in `/etc/hosts`. It keeps its own copy of the list, only adds to it, and puts it back if the file is edited. The list clears at 8 AM.
 - The helper opens at login and reopens if it is quit.
-- A notice appears at 1 minute left (also at 5 for limits of 20 minutes or more), when a limit runs out, and when you open a site blocked by a used-up limit. The menu bar hourglass becomes a lock while sites are blocked.
+- A notice shows the time left once half a limit is used, then at 5 minutes and 1 minute left. On short limits, the ones that would come before the halfway notice are skipped. Others appear when a limit runs out, and when you open a site blocked by a used-up limit. The menu bar hourglass becomes a lock while sites are blocked.
 - Groups share one daily limit across sites and apps. A member's own limit still applies, so whichever runs out first counts. A used-up group blocks all its sites and quits its apps.
 - App limits use the bundle ID: `{ "bundleID": "com.hnc.Discord", "minutes": 20 }`.
 

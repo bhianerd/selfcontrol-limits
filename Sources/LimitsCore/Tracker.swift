@@ -108,17 +108,18 @@ public struct Tracker {
         return found
     }
 
-    /// The limit in front that runs out first, if it is time to warn: at 1 minute left, and also at 5 for
-    /// limits of 20 minutes or more.
-    public func warning(for sample: Sample, config: Config) -> (item: OverLimit, minutesLeft: Int)? {
+    /// The limit in front that runs out first, if it is time to warn: once half of it is used, then at 5 minutes
+    /// and 1 minute left. `mark` is the warning reached, and `minutesLeft` the time that is really left.
+    public func warning(for sample: Sample, config: Config) -> (item: OverLimit, mark: Double, minutesLeft: Double)? {
         let next = limits(for: sample, config: config)
             .map { (item: $0, left: $0.limit - minutes($0.key)) }
             .filter { $0.left > 0 }
             .min { $0.left < $1.left }
         guard let next else { return nil }
-        if next.left <= 1 { return (next.item, 1) }
-        if next.left <= 5, next.item.limit >= 20 { return (next.item, 5) }
-        return nil
+        let half = next.item.limit / 2
+        // On short limits the half comes after the 5 or 1 minute mark, and replaces it.
+        guard let mark = [half, 5, 1].filter({ $0 <= half && next.left <= $0 }).min() else { return nil }
+        return (next.item, mark, next.left)
     }
 
     /// Every site whose own or group limit is used up today, so one block covers them all.
