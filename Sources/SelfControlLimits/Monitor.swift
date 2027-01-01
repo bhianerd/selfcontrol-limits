@@ -30,7 +30,11 @@ final class Monitor: ObservableObject {
     private var dayStartURL: URL { folder.appendingPathComponent("day-start.json") }
 
     private var configData: Data?
+    /// Whether `configData` parsed, so a read error that clears up on the same bytes can be cleared too.
+    private var configDataValid = false
     private var dayStart: DayStart?
+    /// The day's starting limits are captured but not yet on disk; the same snapshot is saved again until it is.
+    private var dayStartUnsaved = false
     private var lastWaiting: [String] = []
     private var tracker = Tracker()
     private var lastCheck = Date()
@@ -64,20 +68,25 @@ final class Monitor: ObservableObject {
     }
 
     /// Saves a change made in the window. config.json stays the only copy of the settings.
-    func update(_ change: (inout Config) -> Void) {
+    /// Returns false when the change could not be saved.
+    @discardableResult
+    func update(_ change: (inout Config) -> Void) -> Bool {
         loadConfig() // pick up any edit made to the file since the last check
-        guard var new = config, configProblem == nil else { return }
+        guard var new = config, configProblem == nil else { return false }
         change(&new)
-        guard new != config else { return }
+        guard new != config else { return true }
+        var saved = false
         do {
             let data = try new.encoded()
             _ = try Config.parse(data)
             try data.write(to: configURL, options: .atomic)
             problem("save", nil)
+            saved = true
         } catch { problem("save", "Could not save limits: \(error)") }
         loadConfig()
         applyToday(Date())
         if let today { refresh(today) }
+        return saved
     }
 
     /// Works out today's limits: the saved settings, but never looser than they were when the day started.
@@ -86,10 +95,13 @@ final class Monitor: ObservableObject {
         if dayStart?.day != day, let config {
             // Going back a day, by clock or time zone, does not free up the limits.
             let kept = dayStart.flatMap { $0.day > day ? $0.config : nil }
-            let start = DayStart(day: day, config: kept ?? config)
-            dayStart = start
+            dayStart = DayStart(day: day, config: kept ?? config)
+            dayStartUnsaved = true
+        }
+        if dayStartUnsaved, let dayStart {
             do {
-                try JSONEncoder().encode(start).write(to: dayStartURL, options: .atomic)
+                try JSONEncoder().encode(dayStart).write(to: dayStartURL, options: .atomic)
+                dayStartUnsaved = false
                 problem("day", nil)
             } catch { problem("day", "Cannot save the day's starting limits: \(error)") }
         }
@@ -107,10 +119,15 @@ final class Monitor: ObservableObject {
         guard let data = try? Data(contentsOf: configURL) else {
             return problem("config", "Cannot read config.json; keeping the last good limits")
         }
-        guard data != configData else { return }
+        guard data != configData else {
+            if configDataValid { problem("config", nil) } // readable again, and still the last good limits
+            return
+        }
         configData = data
+        configDataValid = false
         do {
             let new = try Config.parse(data)
+            configDataValid = true
             config = new
             lastActed = [:]
             problem("config", nil)
@@ -216,11 +233,14 @@ final class Monitor: ObservableObject {
             log("Asked \(appName) to quit: \(app.terminate() ? "sent" : "failed") (\(reason))")
             Notice.show(.blocked, "Closing \(appName)", limitReached(item))
         case .site(let site):
+            var closed = false
             do {
                 try Probe.blankActiveTab(app.bundleIdentifier ?? "")
+                closed = true
                 log("Closed \(site) (\(reason))")
             } catch { log("Could not close \(site): \(error)") }
-            Notice.show(.blocked, lastProblem["blocker"] == nil ? "\(site) is blocked until 8 AM" : "\(site) was closed", limitReached(item))
+            Notice.show(.blocked, lastProblem["blocker"] == nil ? "\(site) is blocked until 8 AM"
+                        : closed ? "\(site) was closed" : "Limit reached", limitReached(item))
         }
     }
 

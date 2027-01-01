@@ -84,7 +84,7 @@ struct LimitsView: View {
             }
 
             Section("Sites") {
-                if config.sites.count > 8 {
+                if config.sites.count > 8 || !search.isEmpty { // keep a filter that is in use visible
                     TextField("Search", text: $search, prompt: Text("Search sites")).labelsHidden()
                 }
                 let shown = config.sites.map(\.site).sorted().filter { search.isEmpty || $0.contains(search.lowercased()) }
@@ -154,9 +154,10 @@ struct LimitsView: View {
             siteError = "\(site) already has a limit"
             return
         }
-        monitor.update { $0.sites.append(.init(site: site, minutes: newMinutes)) }
-        newSite = ""
         siteError = nil
+        let saved = monitor.update { $0.sites.append(.init(site: site, minutes: newMinutes)) }
+        guard saved else { return } // keep what was typed; the log says why
+        newSite = ""
     }
 
     private var trimmedGroup: String { newGroup.trimmingCharacters(in: .whitespaces) }
@@ -167,8 +168,8 @@ struct LimitsView: View {
     private func addGroup() {
         guard canAddGroup else { return }
         let name = trimmedGroup
-        monitor.update { $0.groups.append(.init(name: name, minutes: Config.defaultMinutes)) }
-        newGroup = ""
+        let saved = monitor.update { $0.groups.append(.init(name: name, minutes: Config.defaultMinutes)) }
+        if saved { newGroup = "" }
     }
 
     private func addApp() {
@@ -239,7 +240,8 @@ struct GroupRow: View {
         }
     }
 
-    private func change(_ edit: (inout Config.Group) -> Void) {
+    @discardableResult
+    private func change(_ edit: (inout Config.Group) -> Void) -> Bool {
         monitor.update { config in
             for i in config.groups.indices where config.groups[i].name == group.name { edit(&config.groups[i]) }
         }
@@ -247,8 +249,8 @@ struct GroupRow: View {
 
     private func addSite() {
         guard let site = Config.domain(from: newSite) else { return NSSound.beep() }
-        change { if !$0.sites.contains(site) { $0.sites.append(site) } }
-        newSite = ""
+        let saved = change { if !$0.sites.contains(site) { $0.sites.append(site) } }
+        if saved { newSite = "" }
     }
 }
 

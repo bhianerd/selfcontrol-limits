@@ -114,6 +114,15 @@ final class TrackerTests: XCTestCase {
         bad = Config.starter
         bad.sites[0].minutes = -1
         XCTAssertThrowsError(try Config.parse(JSONEncoder().encode(bad)))
+        bad = Config.starter
+        bad.sites[0].minutes = 1e20
+        XCTAssertThrowsError(try Config.parse(JSONEncoder().encode(bad)))
+        bad = Config.starter
+        bad.sites.append(.init(site: "www.YouTube.com", minutes: 5))
+        XCTAssertThrowsError(try Config.parse(JSONEncoder().encode(bad)))
+        bad = Config.starter
+        bad.apps = [.init(bundleID: "x", minutes: 5), .init(bundleID: "x", minutes: 9)]
+        XCTAssertThrowsError(try Config.parse(JSONEncoder().encode(bad)))
     }
 
     func testDomainFromInput() {
